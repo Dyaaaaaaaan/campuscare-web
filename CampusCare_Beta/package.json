@@ -4,6 +4,10 @@
   "description": "",
   "main": "script.js",
   "scripts": {
+    "serve": "php -S localhost:3000",
+    "serve:0039": "php -S localhost:39",
+    "serve:0024": "php -S localhost:24",
+    "serve:0337": "php -S localhost:337",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
   "keywords": [],

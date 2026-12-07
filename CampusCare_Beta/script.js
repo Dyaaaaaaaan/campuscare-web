@@ -284,24 +284,25 @@ onScroll(); // cek posisi awal
 // =========================
 
 function validateForm(formData) {
-    const { category, title, description, location } = formData;
+    const { category, category_id, title, description, location } = formData;
+    const hasCategory = Boolean((category_id && String(category_id).trim() !== '') || (category && String(category).trim() !== ''));
 
-    if (!category || category.trim() === '') {
+    if (!hasCategory) {
         showNotification('Silakan pilih kategori');
         return false;
     }
 
-    if (!title || title.trim() === '') {
+    if (!title || String(title).trim() === '') {
         showNotification('Silakan masukkan judul laporan');
         return false;
     }
 
-    if (!description || description.trim() === '') {
+    if (!description || String(description).trim() === '') {
         showNotification('Silakan masukkan deskripsi masalah');
         return false;
     }
 
-    if (!location || location.trim() === '') {
+    if (!location || String(location).trim() === '') {
         showNotification('Silakan masukkan lokasi');
         return false;
     }
@@ -310,32 +311,144 @@ function validateForm(formData) {
 }
 
 // =========================
-// API: AMBIL DATA LAPORAN (Pertemuan 4 - Task 1, 2, 3)
+// API: AMBIL DATA LAPORAN (Week 13 - CORS & REST API Integration)
 // =========================
 
-const API_URL = window.CAMPUSCARE_API_URL || 'api/reports.php';
-const SIMULATE_DELAY_MS = 800;         // jeda buatan agar loading terlihat saat demo (isi 0 untuk mematikan)
+const API_BASE = (window.CAMPUSCARE_API_BASE || 'http://localhost:8000/api').replace(/\/+$/, '');
+const STORAGE_BASE = (window.CAMPUSCARE_STORAGE_BASE || 'http://localhost:8000/storage').replace(/\/+$/, '');
+const REPORTS_API_URL = `${API_BASE}/reports`;
+const CATEGORIES_API_URL = `${API_BASE}/categories`;
+const LOGIN_API_URL = `${API_BASE}/login`;
+const ME_API_URL = `${API_BASE}/me`;
+const TOKEN_STORAGE_KEY = 'campuscare_jwt_token';
+const SESSION_STORAGE_KEY = 'campuscare_session';
+const DEFAULT_CATEGORIES = [
+    'Ruang Kelas',
+    'Listrik & Penerangan',
+    'Fasilitas Air',
+    'AC & Pendingin',
+    'Peralatan IT',
+    'Jaringan Wi-Fi',
+    'Pintu & Jendela',
+    'Struktur Bangunan',
+    'Kebersihan'
+];
 
 let apiReports = [];
+let apiCategories = [];
 let apiState = 'loading';              // 'loading' | 'success' | 'error'
+let jwtToken = localStorage.getItem(TOKEN_STORAGE_KEY) || '';
+
+function authHeaders(extra = {}) {
+    const headers = {
+        Accept: 'application/json',
+        ...extra
+    };
+    if (jwtToken) {
+        headers.Authorization = `Bearer ${jwtToken}`;
+    }
+    return headers;
+}
+
+function resolveReportImageUrl(rawImage, rawImageUrl) {
+    if (rawImageUrl) return rawImageUrl;
+    if (!rawImage) return '';
+    if (/^(https?:\/\/|data:)/i.test(rawImage)) return rawImage;
+    return `${STORAGE_BASE}/${String(rawImage).replace(/^\/+/, '')}`;
+}
+
+function normalizeLocation(loc) {
+    if (!loc) return '-';
+    if (typeof loc === 'string') return loc;
+    return [loc.building, loc.floor, loc.room].filter(Boolean).join(', ') || '-';
+}
+
+function normalizeReport(item) {
+    const categoryName = typeof item.category === 'object' && item.category !== null
+        ? item.category.name
+        : (item.category || 'Umum');
+    const userName = typeof item.user === 'object' && item.user !== null
+        ? item.user.name
+        : (item.user_name || 'Pengguna');
+
+    return {
+        id: item.id,
+        user_id: item.user_id ?? item.user?.id ?? null,
+        user_name: userName,
+        category_id: item.category_id ?? item.category?.id ?? '',
+        category: categoryName || 'Umum',
+        title: item.title || '',
+        description: item.description || '',
+        location: normalizeLocation(item.location),
+        status: item.status || 'Menunggu',
+        image: item.image || null,
+        image_url: resolveReportImageUrl(item.image, item.image_url),
+        reported_at: item.reported_at || item.date || ''
+    };
+}
+
+async function extractApiError(response, fallbackMessage) {
+    try {
+        const body = await response.json();
+        if (body?.errors && typeof body.errors === 'object') {
+            const messages = Object.values(body.errors).flat().filter(Boolean);
+            if (messages.length) return messages.join(' ');
+        }
+        if (body?.message) return body.message;
+    } catch (e) {
+        // ignore parse errors
+    }
+    return fallbackMessage;
+}
+
+async function loadCategories() {
+    const select = document.getElementById('reportCategorySelect');
+    if (!select) return;
+
+    try {
+        const response = await fetch(CATEGORIES_API_URL, {
+            headers: authHeaders()
+        });
+        if (!response.ok) throw new Error('Gagal mengambil kategori');
+        const payload = await response.json();
+        apiCategories = Array.isArray(payload.data) ? payload.data : [];
+    } catch (err) {
+        apiCategories = [];
+    }
+
+    if (apiCategories.length > 0) {
+        select.innerHTML = apiCategories
+            .map(c => `<option value="${esc(c.id)}" data-name="${esc(c.name)}">${esc(c.name)}</option>`)
+            .join('');
+    } else {
+        select.innerHTML = DEFAULT_CATEGORIES
+            .map(name => `<option value="${esc(name)}" data-name="${esc(name)}">${esc(name)}</option>`)
+            .join('');
+    }
+}
 
 async function loadReports() {
     apiState = 'loading';
-    renderReports();                   // Task 3: tampilkan loading
+    renderReports();                   // tampilkan loading
 
     try {
-        if (SIMULATE_DELAY_MS) await new Promise(r => setTimeout(r, SIMULATE_DELAY_MS));
-        const response = await fetch(API_URL);                  // Task 1: kirim request
-        if (!response.ok) throw new Error('Gagal mengambil data');
-        apiReports = await response.json();                     // JSON -> array of objects
+        const response = await fetch(REPORTS_API_URL, {
+            headers: authHeaders()
+        });
+        if (!response.ok) {
+            throw new Error(await extractApiError(response, 'Gagal mengambil data dari Laravel API'));
+        }
+        const payload = await response.json();
+        const rows = Array.isArray(payload.data) ? payload.data : (Array.isArray(payload) ? payload : []);
+        apiReports = rows.map(normalizeReport);
         apiState = 'success';
     } catch (error) {
-        console.error(error);                                   // Task 3: tangani error
+        console.error(error);
         apiReports = [];
         apiState = 'error';
     }
 
-    renderReports();                   // Task 2: tampilkan data ke DOM
+    renderReports();
     renderCharts();
 }
 
@@ -441,19 +554,23 @@ document.head.appendChild(style);
 // REPORT LIST, CHARTS & MODAL
 // =========================
 
-const STATUS = ['Menunggu', 'Diproses', 'Selesai'];
+const STATUS = ['Menunggu', 'Diajukan', 'Diverifikasi', 'Diproses', 'Selesai'];
 const reportList = document.getElementById('reportList');
 const modal = document.getElementById('reportModal');
 const reportForm = document.getElementById('reportForm');
+const reportFormError = document.getElementById('reportFormError');
+const reportIdInput = document.getElementById('reportIdInput');
+const reportStatusWrap = document.getElementById('reportStatusWrap');
+const reportStatusSelect = document.getElementById('reportStatusSelect');
+const reportModalTitle = document.getElementById('modalTitle');
+const reportSubmitBtn = document.getElementById('reportSubmitBtn');
+const uploadLabelText = document.getElementById('uploadLabelText');
 let activeFilter = 'Semua';
 let lastFocus = null;
-let currentBase64Image = '';
+let editingReportId = null;
 
-const esc = (s) => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const allReports = () => {
-    const ov = getStatusOverrides();
-    return [...getReports(), ...apiReports].map(r => ({ ...r, status: ov[r.id] || r.status }));
-};
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const allReports = () => apiReports;
 
 const reportImageInput = document.getElementById('reportImage');
 const imagePreviewContainer = document.getElementById('imagePreviewContainer');
@@ -463,20 +580,22 @@ const removeImageBtn = document.getElementById('removeImageBtn');
 if (reportImageInput) {
     reportImageInput.addEventListener('change', (e) => {
         const file = e.target.files[0];
-        if (file) {
-            if (file.size > 2 * 1024 * 1024) {
-                showNotification('Ukuran foto terlalu besar (maksimal 2MB)');
-                reportImageInput.value = '';
-                return;
-            }
-            const reader = new FileReader();
-            reader.onload = function(evt) {
-                currentBase64Image = evt.target.result;
-                imagePreview.src = currentBase64Image;
-                imagePreviewContainer.classList.remove('hidden');
-            };
-            reader.readAsDataURL(file);
+        if (!file) return;
+
+        if (!file.type.startsWith('image/')) {
+            showNotification('File harus berupa gambar (JPG, PNG, GIF, WEBP).');
+            reportImageInput.value = '';
+            return;
         }
+        if (file.size > 2 * 1024 * 1024) {
+            showNotification('Ukuran foto maksimal 2 MB (2048 KB).');
+        }
+        const reader = new FileReader();
+        reader.onload = function(evt) {
+            imagePreview.src = evt.target.result;
+            imagePreviewContainer.classList.remove('hidden');
+        };
+        reader.readAsDataURL(file);
     });
 
     removeImageBtn?.addEventListener('click', () => {
@@ -485,10 +604,24 @@ if (reportImageInput) {
 }
 
 function resetImageUpload() {
-    currentBase64Image = '';
     if (reportImageInput) reportImageInput.value = '';
     if (imagePreview) imagePreview.src = '';
     imagePreviewContainer?.classList.add('hidden');
+}
+
+function showReportFormError(message) {
+    if (!reportFormError) {
+        showNotification(message);
+        return;
+    }
+    reportFormError.textContent = message;
+    reportFormError.classList.remove('hidden');
+}
+
+function clearReportFormError() {
+    if (!reportFormError) return;
+    reportFormError.textContent = '';
+    reportFormError.classList.add('hidden');
 }
 
 window.openLightbox = function(src) {
@@ -509,13 +642,13 @@ function renderReports() {
     if (!reportList) return;
 
     if (apiState === 'loading') {
-        reportList.innerHTML = '<p class="empty"><span class="spinner"></span>Mengambil data...</p>';
+        reportList.innerHTML = '<p class="empty"><span class="spinner"></span>Mengambil data dari Laravel API...</p>';
         return;
     }
     if (apiState === 'error') {
         reportList.innerHTML = `<div class="empty">
-            <p><b>Gagal mengambil data</b></p>
-            <p>Terjadi kesalahan saat mengambil data. Silakan coba lagi.</p>
+            <p><b>Gagal mengambil data dari Laravel API</b></p>
+            <p>Pastikan server Laravel berjalan di ${esc(API_BASE)} dan CORS aktif.</p>
             <button type="button" id="retryBtn" class="btn-secondary" style="margin-top:12px">Coba Lagi</button>
         </div>`;
         return;
@@ -524,15 +657,16 @@ function renderReports() {
     const q = searchInput ? searchInput.value.toLowerCase() : '';
     const rows = allReports().filter(r =>
         (activeFilter === 'Semua' || r.status === activeFilter) &&
-        `${r.title} ${r.category} ${r.location}`.toLowerCase().includes(q));
-        
+        `${r.title} ${r.category} ${r.location} ${r.description}`.toLowerCase().includes(q));
+
     reportList.innerHTML = rows.length
-        ? rows.map(r => `<article class="report-item" style="display: flex; align-items: center; justify-content: space-between; gap: 14px;">
-            <i class="dot ${r.status}"></i>
-            ${r.image ? `<img src="${r.image}" alt="Bukti Foto" class="h-12 w-12 shrink-0 rounded-xl object-cover border border-solid border-[#e0e0e0] cursor-pointer transition hover:scale-105" onclick="openLightbox('${r.image}')" title="Klik untuk memperbesar foto">` : ''}
-            <div style="flex: 1; min-width: 0;">
+        ? rows.map(r => `<article class="report-item" style="display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;">
+            <i class="dot ${esc(r.status)}"></i>
+            ${r.image_url ? `<img src="${esc(r.image_url)}" alt="${esc(r.title)}" class="h-12 w-12 shrink-0 rounded-xl object-cover border border-solid border-[#e0e0e0] cursor-pointer transition hover:scale-105" onclick="openLightbox('${esc(r.image_url)}')" title="Klik untuk memperbesar foto">` : ''}
+            <div style="flex: 1; min-width: 180px;">
                 <h4>${esc(r.title)}</h4>
-                <p>${esc(r.category)} · ${esc(r.location)}</p>
+                <p>${esc(r.category)} · ${esc(r.location)}${r.user_name ? ` · ${esc(r.user_name)}` : ''}</p>
+                ${r.description ? `<p class="mt-0.5 text-xs text-[#5b6b86]">${esc(r.description)}</p>` : ''}
             </div>
             ${statusControl(r)}
         </article>`).join('')
@@ -543,46 +677,114 @@ function renderCharts() {
     // Elemen grafik (#donut, #donutLegend, #bars) tidak ada di halaman ini.
     // Tanpa pengecekan ini, error akan menghentikan seluruh script (termasuk tombol Masuk).
     if (!document.getElementById('donut')) return;
-    const st = { Selesai: 86, Diproses: 24, Menunggu: 12 };
-    const cat = { 'Listrik & Penerangan': 42, 'AC & Pendingin': 37, 'Jaringan Wi-Fi': 31, 'Fasilitas Air': 26, 'Ruang Kelas': 24 };
-    allReports().forEach(r => { st[r.status]++; cat[r.category] = (cat[r.category] || 0) + 1; });
-    const total = STATUS.reduce((a, s) => a + st[s], 0);
+    const st = { Selesai: 0, Diproses: 0, Diverifikasi: 0, Diajukan: 0, Menunggu: 0 };
+    const cat = {};
+    allReports().forEach(r => {
+        st[r.status] = (st[r.status] || 0) + 1;
+        cat[r.category] = (cat[r.category] || 0) + 1;
+    });
+    const total = STATUS.reduce((a, s) => a + (st[s] || 0), 0);
     let off = 25;
     document.getElementById('donut').innerHTML = STATUS.map(s => {
-        const p = st[s] / total * 100;
+        const p = total > 0 ? (st[s] / total * 100) : 0;
         const c = `<circle class="seg ${s}" cx="21" cy="21" r="16" pathLength="100" stroke-dasharray="${p} ${100 - p}" stroke-dashoffset="${off}"/>`;
         off -= p;
         return c;
     }).join('') + `<text x="21" y="22.5" class="tot">${total}</text><text x="21" y="27" class="sub">laporan</text>`;
     document.getElementById('donutLegend').innerHTML = STATUS.map(s =>
-        `<li><i class="dot ${s}"></i>${s}<b>${st[s]}</b></li>`).join('');
-    const top = Object.entries(cat).sort((a, b) => b[1] - a[1]).slice(0, 5), max = top[0][1];
+        `<li><i class="dot ${s}"></i>${s}<b>${st[s] || 0}</b></li>`).join('');
+    const top = Object.entries(cat).sort((a, b) => b[1] - a[1]).slice(0, 5);
+    const max = top.length ? top[0][1] : 1;
     document.getElementById('bars').innerHTML = top.map(([n, v]) =>
         `<div class="bar"><span>${esc(n)}</span><i style="--w:${v / max * 100}%"><b>${v}</b></i></div>`).join('');
 }
 
+function selectCategoryOption(categoryNameOrId) {
+    const sel = reportForm?.elements.category_id;
+    if (!sel || !categoryNameOrId) return;
+    const match = [...sel.options].find(
+        o => String(o.value) === String(categoryNameOrId) ||
+             (o.dataset.name && o.dataset.name.toLowerCase() === String(categoryNameOrId).toLowerCase()) ||
+             o.textContent.trim().toLowerCase() === String(categoryNameOrId).toLowerCase()
+    );
+    if (match) sel.value = match.value;
+}
+
 function openReportModal(category) {
-    if (!requireStudent()) return;
+    if (!requireAuthenticated()) return;
+    editingReportId = null;
+    if (reportIdInput) reportIdInput.value = '';
+    if (reportModalTitle) reportModalTitle.textContent = 'Buat laporan baru';
+    if (reportSubmitBtn) reportSubmitBtn.textContent = 'Kirim laporan';
+    if (uploadLabelText) uploadLabelText.textContent = 'Unggah Foto Bukti (Opsional)';
+    reportStatusWrap?.classList.add('hidden');
+    clearReportFormError();
+    reportForm?.reset();
+    resetImageUpload();
+
     lastFocus = document.activeElement;
-    const sel = reportForm.elements.category;
-    if (category && [...sel.options].some(o => o.value === category)) sel.value = category;
+    selectCategoryOption(category);
     modal.classList.add('open');
     modal.setAttribute('aria-hidden', 'false');
     document.body.style.overflow = 'hidden';
     setTimeout(() => reportForm.elements.title.focus(), 250);
 }
 
+window.openEditModal = function(reportId) {
+    if (!requireAuthenticated()) return;
+    const report = allReports().find(r => Number(r.id) === Number(reportId));
+    if (!report) {
+        showNotification('Data laporan tidak ditemukan.');
+        return;
+    }
+
+    editingReportId = report.id;
+    if (reportIdInput) reportIdInput.value = String(report.id);
+    if (reportModalTitle) reportModalTitle.textContent = `Edit laporan #${report.id}`;
+    if (reportSubmitBtn) reportSubmitBtn.textContent = 'Simpan perubahan';
+    if (uploadLabelText) uploadLabelText.textContent = 'Ganti Foto Bukti (Opsional)';
+    clearReportFormError();
+    resetImageUpload();
+
+    selectCategoryOption(report.category_id || report.category);
+    reportForm.elements.title.value = report.title || '';
+    reportForm.elements.location.value = report.location === '-' ? '' : (report.location || '');
+    reportForm.elements.description.value = report.description || '';
+
+    if (reportStatusWrap && reportStatusSelect) {
+        if (isAdmin()) {
+            reportStatusWrap.classList.remove('hidden');
+            reportStatusSelect.value = report.status || 'Menunggu';
+        } else {
+            reportStatusWrap.classList.add('hidden');
+        }
+    }
+
+    if (report.image_url && imagePreview && imagePreviewContainer) {
+        imagePreview.src = report.image_url;
+        imagePreviewContainer.classList.remove('hidden');
+    }
+
+    lastFocus = document.activeElement;
+    modal.classList.add('open');
+    modal.setAttribute('aria-hidden', 'false');
+    document.body.style.overflow = 'hidden';
+    setTimeout(() => reportForm.elements.title.focus(), 250);
+};
+
 function closeReportModal() {
+    editingReportId = null;
+    if (reportIdInput) reportIdInput.value = '';
     modal.classList.remove('open');
     modal.setAttribute('aria-hidden', 'true');
     document.body.style.overflow = '';
+    clearReportFormError();
     resetImageUpload();
     lastFocus?.focus();
 }
 
 if (modal) {
-    const CATEGORIES = ['Ruang Kelas','Listrik & Penerangan','Fasilitas Air','AC & Pendingin','Peralatan IT','Jaringan Wi-Fi','Pintu & Jendela','Struktur Bangunan','Kebersihan'];
-    reportForm.elements.category.innerHTML = CATEGORIES.map(c => `<option>${esc(c)}</option>`).join('');
+    loadCategories();
 
     modal.addEventListener('click', e => {
         if (e.target === modal || e.target.closest('.modal-close, .modal-cancel')) closeReportModal();
@@ -592,38 +794,118 @@ if (modal) {
     });
 
     reportForm.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const data = Object.fromEntries(new FormData(reportForm));
-    if (!validateForm(data)) return;
-    
-    if (currentBase64Image) {
-        data.image = currentBase64Image;
-    }
+        e.preventDefault();
+        clearReportFormError();
 
-    try {
-        // Kirim request POST ke Backend
-        const response = await fetch(API_URL, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(data)
-        });
+        if (!jwtToken || !currentUser) {
+            closeReportModal();
+            openLogin();
+            return;
+        }
 
-        if (!response.ok) throw new Error('Gagal menambah laporan');
+        const rawForm = Object.fromEntries(new FormData(reportForm));
+        if (!validateForm(rawForm)) return;
 
-        resetImageUpload();
-        reportForm.reset();
-        closeReportModal();
-        activeFilter = 'Semua';
-        filterButtons.forEach(b => b.classList.toggle('active', b.textContent.trim() === 'Semua'));
-        
-        // Reload data dari server
-        await loadReports();
-        showNotification('Laporan terkirim. Pantau statusnya di daftar laporan.');
-    } catch (err) {
-        console.error(err);
-        showNotification('Gagal mengirim laporan ke server.');
-    }
-});
+        const file = reportImageInput?.files?.[0] || null;
+        const selectedCategoryOption = reportForm.elements.category_id?.selectedOptions?.[0];
+        const categoryValue = rawForm.category_id || '';
+        const isNumericCategoryId = /^\d+$/.test(String(categoryValue));
+
+        try {
+            let response;
+
+            if (editingReportId) {
+                if (file) {
+                    const formData = new FormData();
+                    formData.append('_method', 'PUT');
+                    formData.append('title', rawForm.title.trim());
+                    formData.append('location', rawForm.location.trim());
+                    formData.append('description', rawForm.description.trim());
+                    if (isNumericCategoryId) {
+                        formData.append('category_id', categoryValue);
+                    } else {
+                        formData.append('category', selectedCategoryOption?.dataset.name || categoryValue);
+                    }
+                    if (isAdmin() && rawForm.status) {
+                        formData.append('status', rawForm.status);
+                    }
+                    formData.append('image', file);
+
+                    response = await fetch(`${REPORTS_API_URL}/${encodeURIComponent(editingReportId)}`, {
+                        method: 'POST',
+                        headers: authHeaders(),
+                        body: formData
+                    });
+                } else {
+                    const payload = {
+                        title: rawForm.title.trim(),
+                        location: rawForm.location.trim(),
+                        description: rawForm.description.trim()
+                    };
+                    if (isNumericCategoryId) {
+                        payload.category_id = Number(categoryValue);
+                    } else {
+                        payload.category = selectedCategoryOption?.dataset.name || categoryValue;
+                    }
+                    if (isAdmin() && rawForm.status) {
+                        payload.status = rawForm.status;
+                    }
+
+                    response = await fetch(`${REPORTS_API_URL}/${encodeURIComponent(editingReportId)}`, {
+                        method: 'PUT',
+                        headers: authHeaders({ 'Content-Type': 'application/json' }),
+                        body: JSON.stringify(payload)
+                    });
+                }
+            } else {
+                const formData = new FormData();
+                formData.append('title', rawForm.title.trim());
+                formData.append('location', rawForm.location.trim());
+                formData.append('description', rawForm.description.trim());
+                if (isNumericCategoryId) {
+                    formData.append('category_id', categoryValue);
+                } else {
+                    formData.append('category', selectedCategoryOption?.dataset.name || categoryValue);
+                }
+                if (file) {
+                    formData.append('image', file);
+                }
+
+                response = await fetch(REPORTS_API_URL, {
+                    method: 'POST',
+                    headers: authHeaders(),
+                    body: formData
+                });
+            }
+
+            if (response.status === 401) {
+                clearSessionState();
+                closeReportModal();
+                openLogin();
+                showNotification('Sesi login berakhir. Silakan masuk kembali.');
+                return;
+            }
+
+            if (!response.ok) {
+                const errMsg = await extractApiError(response, 'Gagal menyimpan laporan ke server.');
+                showReportFormError(errMsg);
+                return;
+            }
+
+            const wasEditing = Boolean(editingReportId);
+            resetImageUpload();
+            reportForm.reset();
+            closeReportModal();
+            activeFilter = 'Semua';
+            filterButtons.forEach(b => b.classList.toggle('active', b.textContent.trim() === 'Semua'));
+
+            await loadReports();
+            showNotification(wasEditing ? 'Laporan berhasil diperbarui.' : 'Laporan terkirim ke Laravel API.');
+        } catch (err) {
+            console.error(err);
+            showReportFormError('Tidak dapat terhubung ke server Laravel API.');
+        }
+    });
 
     filterButtons.forEach(b => b.addEventListener('click', () => { activeFilter = b.textContent.trim(); renderReports(); }));
     searchInput?.addEventListener('input', renderReports);
@@ -652,22 +934,25 @@ window.CampusCare = {
 
 
 // =========================
-// LOGIN MAHASISWA & ADMIN (demo, tanpa server)
+// LOGIN MAHASISWA & ADMIN (JWT Laravel API)
 // =========================
-// Catatan: akun ada di file ini hanya untuk demo tugas. Aplikasi sungguhan
-// wajib memverifikasi login di server (kata sandi tidak boleh ada di JavaScript).
 
-const USERS = [
-    { username: '2024001', password: 'mahasiswa123', role: 'mahasiswa', name: 'Mahasiswa Demo' },
-    { username: 'admin', password: 'admin123', role: 'admin', name: 'Admin Sarpras' }
-];
 const ROLE_INFO = {
-    mahasiswa: { label: 'NIM', hint: 'Akun demo: NIM 2024001, kata sandi mahasiswa123' },
-    admin: { label: 'Username', hint: 'Akun demo: username admin, kata sandi admin123' }
+    mahasiswa: {
+        label: 'Email Mahasiswa',
+        placeholder: '2024001@student.umm.ac.id',
+        hint: 'Akun demo: 2024001@student.umm.ac.id · kata sandi: mahasiswa123'
+    },
+    admin: {
+        label: 'Email Admin',
+        placeholder: 'admin@campuscare.id',
+        hint: 'Akun demo: admin@campuscare.id · kata sandi: admin123'
+    }
 };
 
 var currentUser = null; // var: dipakai renderReports() yang berjalan lebih awal
-try { currentUser = JSON.parse(localStorage.getItem('campuscare_session')); } catch (e) { currentUser = null; }
+try { currentUser = JSON.parse(localStorage.getItem(SESSION_STORAGE_KEY)); } catch (e) { currentUser = null; }
+if (!jwtToken) currentUser = null;
 let loginRole = 'mahasiswa';
 
 const loginModal = document.getElementById('loginModal');
@@ -676,26 +961,47 @@ const loginError = document.getElementById('loginError');
 
 function isAdmin() { return !!currentUser && currentUser.role === 'admin'; }
 
-function getStatusOverrides() {
-    try { return JSON.parse(localStorage.getItem('campuscare_status')) || {}; } catch (e) { return {}; }
+function clearSessionState() {
+    jwtToken = '';
+    currentUser = null;
+    localStorage.removeItem(TOKEN_STORAGE_KEY);
+    localStorage.removeItem(SESSION_STORAGE_KEY);
+    updateAuthUI();
 }
 
-// Render kontrol admin (dropdown status + tombol hapus)
+function normalizeLoginEmail(rawInput, role) {
+    const trimmed = String(rawInput || '').trim();
+    if (trimmed === '2024001') return '2024001@student.umm.ac.id';
+    if (trimmed === 'admin') return 'admin@campuscare.id';
+    if (!trimmed.includes('@') && role === 'admin') return `${trimmed}@campuscare.id`;
+    if (!trimmed.includes('@') && role === 'mahasiswa' && trimmed !== '') return `${trimmed}@student.umm.ac.id`;
+    return trimmed;
+}
+
+// Render kontrol aksi per laporan (Admin: ubah status + edit + hapus; Pemilik: edit + hapus)
 function statusControl(r) {
-  if (!isAdmin()) return `<span class="status ${r.status}" style="margin-left: auto;">${r.status}</span>`;
-  
-  const opts = STATUS.map(s => `<option value="${s}"${s === r.status ? ' selected' : ''}>${s}</option>`).join('');
-  
-  return `
-    <div style="margin-left: auto; display: flex; align-items: center; gap: 8px;">
-      <select data-id="${r.id}" aria-label="Ubah status laporan" class="rounded-full border border-solid border-[#e0e0e0] bg-white px-3 py-1 text-xs font-semibold text-ink outline-none focus:border-brand">
-        ${opts}
-      </select>
-      <button type="button" onclick="deleteReportFromWeb('${r.id}')" class="rounded-full bg-red-100 text-red-600 px-3 py-1 text-xs font-semibold hover:bg-red-600 hover:text-white transition cursor-pointer">
-        Hapus
-      </button>
-    </div>
-  `;
+    const canModify = Boolean(currentUser) && (isAdmin() || Number(r.user_id) === Number(currentUser.id));
+    const statusMarkup = isAdmin()
+        ? `<select data-id="${esc(r.id)}" aria-label="Ubah status laporan" class="rounded-full border border-solid border-[#e0e0e0] bg-white px-3 py-1 text-xs font-semibold text-ink outline-none focus:border-brand">
+            ${STATUS.map(s => `<option value="${s}"${s === r.status ? ' selected' : ''}>${s}</option>`).join('')}
+           </select>`
+        : `<span class="status ${esc(r.status)}">${esc(r.status)}</span>`;
+
+    if (!canModify) {
+        return `<div style="margin-left: auto; display: flex; align-items: center; gap: 8px;">${statusMarkup}</div>`;
+    }
+
+    return `
+        <div style="margin-left: auto; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+            ${statusMarkup}
+            <button type="button" onclick="openEditModal('${esc(r.id)}')" class="rounded-full bg-blue-100 text-blue-700 px-3 py-1 text-xs font-semibold hover:bg-blue-600 hover:text-white transition cursor-pointer">
+                Edit
+            </button>
+            <button type="button" onclick="deleteReportFromWeb('${esc(r.id)}')" class="rounded-full bg-red-100 text-red-600 px-3 py-1 text-xs font-semibold hover:bg-red-600 hover:text-white transition cursor-pointer">
+                Hapus
+            </button>
+        </div>
+    `;
 }
 
 function setLoginRole(role) {
@@ -707,9 +1013,13 @@ function setLoginRole(role) {
         t.classList.toggle('shadow-sm', on);
         t.classList.toggle('text-[#5b6b86]', !on);
     });
-    document.getElementById('idLabel').textContent = ROLE_INFO[role].label;
-    document.getElementById('loginHint').textContent = ROLE_INFO[role].hint;
-    loginError.classList.add('hidden');
+    const idLabel = document.getElementById('idLabel');
+    const loginHint = document.getElementById('loginHint');
+    const emailInput = loginForm?.elements.email;
+    if (idLabel) idLabel.textContent = ROLE_INFO[role].label;
+    if (loginHint) loginHint.textContent = ROLE_INFO[role].hint;
+    if (emailInput) emailInput.placeholder = ROLE_INFO[role].placeholder;
+    loginError?.classList.add('hidden');
 }
 
 function openLogin() {
@@ -717,7 +1027,7 @@ function openLogin() {
     loginModal.classList.replace('hidden', 'flex');
     loginModal.setAttribute('aria-hidden', 'false');
     document.body.style.overflow = 'hidden';
-    setTimeout(() => loginForm.elements.username.focus(), 50);
+    setTimeout(() => loginForm.elements.email.focus(), 50);
 }
 
 function closeLogin() {
@@ -727,11 +1037,14 @@ function closeLogin() {
 }
 
 function updateAuthUI() {
-    const on = !!currentUser;
+    const on = !!currentUser && !!jwtToken;
     const chip = document.getElementById('userChip');
-    document.getElementById('loginBtn').classList.toggle('hidden', on);
-    chip.classList.toggle('hidden', !on);
-    chip.classList.toggle('flex', on);
+    const loginBtn = document.getElementById('loginBtn');
+    if (loginBtn) loginBtn.classList.toggle('hidden', on);
+    if (chip) {
+        chip.classList.toggle('hidden', !on);
+        chip.classList.toggle('flex', on);
+    }
     if (on) {
         document.getElementById('userName').textContent = currentUser.name;
         document.getElementById('userRole').textContent = isAdmin() ? 'Admin' : 'Mahasiswa';
@@ -739,17 +1052,39 @@ function updateAuthUI() {
     if (reportList) { renderReports(); renderCharts(); }
 }
 
-function requireStudent() {
-    if (!currentUser) {
-        showNotification('Masuk sebagai mahasiswa dulu untuk membuat laporan.');
+function requireAuthenticated() {
+    if (!currentUser || !jwtToken) {
+        showNotification('Silakan masuk terlebih dahulu untuk membuat atau mengubah laporan.');
         openLogin();
         return false;
     }
-    if (isAdmin()) {
-        showNotification('Admin mengubah status laporan lewat daftar laporan.');
-        return false;
-    }
     return true;
+}
+
+async function verifySavedJwtSession() {
+    if (!jwtToken) {
+        updateAuthUI();
+        return;
+    }
+
+    try {
+        const response = await fetch(ME_API_URL, {
+            headers: authHeaders()
+        });
+        if (!response.ok) {
+            clearSessionState();
+            return;
+        }
+        const payload = await response.json();
+        if (payload?.data) {
+            currentUser = payload.data;
+            localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(currentUser));
+            updateAuthUI();
+        }
+    } catch (err) {
+        // Pertahankan state lokal sementara jika server belum menyala
+        updateAuthUI();
+    }
 }
 
 if (loginModal) {
@@ -761,93 +1096,143 @@ if (loginModal) {
     });
     document.querySelectorAll('.role-tab').forEach(t => t.addEventListener('click', () => setLoginRole(t.dataset.role)));
 
-    loginForm.addEventListener('submit', e => {
+    loginForm.addEventListener('submit', async (e) => {
         e.preventDefault();
-        const { username = '', password = '' } = Object.fromEntries(new FormData(loginForm));
-        const user = USERS.find(u => u.role === loginRole && u.username === username.trim() && u.password === password);
-        if (!user) {
-            loginError.textContent = 'Akun atau kata sandi salah. Periksa lagi, lalu coba masuk.';
+        loginError.classList.add('hidden');
+
+        const formValues = Object.fromEntries(new FormData(loginForm));
+        const email = normalizeLoginEmail(formValues.email, loginRole);
+        const password = formValues.password || '';
+
+        if (!email || !password) {
+            loginError.textContent = 'Email dan kata sandi wajib diisi.';
             loginError.classList.remove('hidden');
             return;
         }
-        currentUser = { username: user.username, name: user.name, role: user.role };
-        localStorage.setItem('campuscare_session', JSON.stringify(currentUser));
-        loginForm.reset();
-        closeLogin();
-        updateAuthUI();
-        showNotification('Masuk sebagai ' + user.name);
+
+        try {
+            const response = await fetch(LOGIN_API_URL, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Accept: 'application/json'
+                },
+                body: JSON.stringify({ email, password })
+            });
+
+            if (!response.ok) {
+                loginError.textContent = await extractApiError(response, 'Email atau kata sandi salah.');
+                loginError.classList.remove('hidden');
+                return;
+            }
+
+            const loginData = await response.json();
+            jwtToken = loginData.access_token || '';
+            if (!jwtToken) {
+                throw new Error('Token JWT tidak diterima dari server.');
+            }
+            localStorage.setItem(TOKEN_STORAGE_KEY, jwtToken);
+
+            // Ambil profil pengguna dari protected endpoint /api/me menggunakan Bearer token
+            const meResponse = await fetch(ME_API_URL, {
+                headers: authHeaders()
+            });
+            if (meResponse.ok) {
+                const mePayload = await meResponse.json();
+                currentUser = mePayload.data || loginData.user;
+            } else {
+                currentUser = loginData.user || { email, name: email, role: loginRole };
+            }
+
+            localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(currentUser));
+            loginForm.reset();
+            closeLogin();
+            updateAuthUI();
+            await loadReports();
+            showNotification('Masuk sebagai ' + currentUser.name);
+        } catch (err) {
+            console.error(err);
+            loginError.textContent = 'Gagal terhubung ke Laravel API untuk login.';
+            loginError.classList.remove('hidden');
+        }
     });
 
     document.getElementById('logoutBtn').addEventListener('click', () => {
-        currentUser = null;
-        localStorage.removeItem('campuscare_session');
-        updateAuthUI();
+        clearSessionState();
         showNotification('Kamu sudah keluar.');
     });
 
-    // Admin: ubah status laporan via HTTP PUT
-// Admin: Ubah status laporan via POST action
-reportList?.addEventListener('change', async (e) => {
-    const sel = e.target.closest('select[data-id]');
-    if (!sel || !isAdmin()) return;
+    // Admin: Ubah status laporan via HTTP PUT + JWT Bearer Token
+    reportList?.addEventListener('change', async (e) => {
+        const sel = e.target.closest('select[data-id]');
+        if (!sel || !isAdmin()) return;
 
-    e.preventDefault();
-    e.stopPropagation();
+        e.preventDefault();
+        e.stopPropagation();
 
-    const reportId = sel.dataset.id;
-    const newStatus = sel.value;
+        const reportId = sel.dataset.id;
+        const newStatus = sel.value;
 
-    try {
-        const response = await fetch(API_URL, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ 
-                action: 'update_status',
-                id: reportId, 
-                status: newStatus 
-            })
-        });
+        try {
+            const response = await fetch(`${REPORTS_API_URL}/${encodeURIComponent(reportId)}`, {
+                method: 'PUT',
+                headers: authHeaders({ 'Content-Type': 'application/json' }),
+                body: JSON.stringify({ status: newStatus })
+            });
 
-        if (!response.ok) throw new Error('Gagal memperbarui status');
+            if (response.status === 401) {
+                clearSessionState();
+                openLogin();
+                showNotification('Sesi login berakhir. Silakan masuk kembali.');
+                return;
+            }
 
-        await loadReports();
-        showNotification('Status laporan berhasil diperbarui.');
-    } catch (err) {
-        console.error(err);
-        showNotification('Gagal memperbarui status ke server.');
-    }
-});
+            if (!response.ok) {
+                throw new Error(await extractApiError(response, 'Gagal memperbarui status'));
+            }
 
-// Admin: Hapus laporan via DELETE
-window.deleteReportFromWeb = async function(id) {
-    if (!isAdmin()) return;
-    if (!id || id === 'undefined') {
-        showNotification('ID laporan tidak valid.');
-        return;
-    }
+            await loadReports();
+            showNotification('Status laporan berhasil diperbarui.');
+        } catch (err) {
+            console.error(err);
+            showNotification('Gagal memperbarui status: ' + err.message);
+        }
+    });
 
-    if (!confirm('Apakah Anda yakin ingin menghapus laporan ini?')) return;
-
-    try {
-        // Pastikan ID dikirim via Query Parameter
-        const sep = API_URL.includes('?') ? '&' : '?';
-        const response = await fetch(`${API_URL}${sep}id=${encodeURIComponent(id)}`, {
-            method: 'DELETE'
-        });
-
-        const result = await response.json();
-
-        if (!response.ok) {
-            throw new Error(result.message || 'Gagal menghapus laporan');
+    // Hapus laporan via HTTP DELETE + JWT Bearer Token
+    window.deleteReportFromWeb = async function(id) {
+        if (!requireAuthenticated()) return;
+        if (!id || id === 'undefined') {
+            showNotification('ID laporan tidak valid.');
+            return;
         }
 
-        await loadReports();
-        showNotification('Laporan berhasil dihapus.');
-    } catch (err) {
-        console.error(err);
-        showNotification('Gagal menghapus laporan: ' + err.message);
-    }
-};
+        if (!confirm('Apakah Anda yakin ingin menghapus laporan ini?')) return;
+
+        try {
+            const response = await fetch(`${REPORTS_API_URL}/${encodeURIComponent(id)}`, {
+                method: 'DELETE',
+                headers: authHeaders()
+            });
+
+            if (response.status === 401) {
+                clearSessionState();
+                openLogin();
+                showNotification('Sesi login berakhir. Silakan masuk kembali.');
+                return;
+            }
+
+            if (!response.ok) {
+                throw new Error(await extractApiError(response, 'Gagal menghapus laporan'));
+            }
+
+            await loadReports();
+            showNotification('Laporan berhasil dihapus.');
+        } catch (err) {
+            console.error(err);
+            showNotification('Gagal menghapus laporan: ' + err.message);
+        }
+    };
 
     // =========================
 // WHY SHOWCASE (Mengapa Memilih CampusCare)
@@ -901,15 +1286,18 @@ window.deleteReportFromWeb = async function(id) {
 })();
 
     updateAuthUI();
+    verifySavedJwtSession();
 }
 
 // =========================
 // START: AMBIL DATA DARI API + TOMBOL "COBA LAGI"
 // =========================
 
-//reportList?.addEventListener('click', e => {
-//    if (reportList) loadReports();
-//});
+reportList?.addEventListener('click', e => {
+    if (e.target.closest('#retryBtn')) {
+        loadReports();
+    }
+});
 
 loadReports();
 

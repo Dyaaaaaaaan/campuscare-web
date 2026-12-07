@@ -2,13 +2,12 @@
 
 declare(strict_types=1);
 
-// MVC - Controller: menyiapkan data halaman dari database MySQL Laravel lalu merender view.
+// MVC - Controller: menyiapkan tampilan frontend CampusCare yang terhubung ke REST API Laravel.
 class HomeController
 {
     public function index(): void
     {
-        $repository = new ReportRepository(__DIR__ . '/../../data/reports.json');
-        $reports = $repository->getAll();
+        $reports = [];
 
         require __DIR__ . '/../views/home.php';
     }

@@ -75,22 +75,13 @@ require_once __DIR__ . '/partials/header.php';
                 <div class="filter-buttons">
                     <button class="filter-btn active">Semua</button>
                     <button class="filter-btn">Menunggu</button>
+                    <button class="filter-btn">Diajukan</button>
+                    <button class="filter-btn">Diverifikasi</button>
                     <button class="filter-btn">Diproses</button>
                     <button class="filter-btn">Selesai</button>
                 </div>
                 <div id="reportList" class="report-list" aria-live="polite">
-                    <?php if (empty($reports)): ?>
-                        <p>Belum ada laporan yang tersedia.</p>
-                    <?php else: ?>
-                        <?php foreach ($reports as $report): ?>
-                            <article class="report-card">
-                                <h3><?= htmlspecialchars($report->getTitle(), ENT_QUOTES, 'UTF-8') ?></h3>
-                                <p><?= htmlspecialchars($report->getDescription(), ENT_QUOTES, 'UTF-8') ?></p>
-                                <p><?= htmlspecialchars($report->getCategory(), ENT_QUOTES, 'UTF-8') ?> ? <?= htmlspecialchars($report->getLocation(), ENT_QUOTES, 'UTF-8') ?></p>
-                                <span class="badge"><?= htmlspecialchars($report->getStatus(), ENT_QUOTES, 'UTF-8') ?></span>
-                            </article>
-                        <?php endforeach; ?>
-                    <?php endif; ?>
+                    <p class="empty"><span class="spinner"></span>Mengambil data dari Laravel API...</p>
                 </div>
         </section>
 

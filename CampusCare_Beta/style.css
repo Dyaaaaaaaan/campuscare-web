@@ -1390,8 +1390,13 @@ button {
     flex-shrink: 0;
 }
 
-.dot.Menunggu {
+.dot.Menunggu,
+.dot.Diajukan {
     background: var(--amber);
+}
+
+.dot.Diverifikasi {
+    background: #0284c7;
 }
 
 .dot.Diproses {
@@ -1409,9 +1414,15 @@ button {
     border-radius: 999px;
 }
 
-.status.Menunggu {
+.status.Menunggu,
+.status.Diajukan {
     background: #fff4dd;
     color: #9a6200;
+}
+
+.status.Diverifikasi {
+    background: #e0f2fe;
+    color: #075985;
 }
 
 .status.Diproses {

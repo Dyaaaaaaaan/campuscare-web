@@ -56,19 +56,20 @@ $publicBase = $projectBase . '/public';
             </p>
 
             <form id="reportForm" novalidate>
+                <input type="hidden" name="id" id="reportIdInput" value="">
 
                 <label class="field sel">
-                    <select name="category"></select>
+                    <select name="category_id" id="reportCategorySelect"></select>
                     <span>Kategori</span>
                 </label>
 
                 <label class="field">
-                    <input name="title" placeholder=" " maxlength="80">
+                    <input name="title" placeholder=" " maxlength="100">
                     <span>Judul laporan</span>
                 </label>
 
                 <label class="field">
-                    <input name="location" placeholder=" " maxlength="80">
+                    <input name="location" placeholder=" " maxlength="120">
                     <span>Lokasi (gedung, lantai, ruang)</span>
                 </label>
 
@@ -77,24 +78,38 @@ $publicBase = $projectBase . '/public';
                     <span>Deskripsi masalah</span>
                 </label>
 
+                <label class="field sel hidden" id="reportStatusWrap">
+                    <select name="status" id="reportStatusSelect">
+                        <option value="Menunggu">Menunggu</option>
+                        <option value="Diajukan">Diajukan</option>
+                        <option value="Diverifikasi">Diverifikasi</option>
+                        <option value="Diproses">Diproses</option>
+                        <option value="Selesai">Selesai</option>
+                    </select>
+                    <span>Status laporan</span>
+                </label>
+
                 <div class="field-file">
                     <label for="reportImage" class="flex cursor-pointer items-center justify-center gap-2 rounded-xl border-2 border-dashed border-[#e0e0e0] bg-[#f9fbff] p-3.5 text-center transition hover:border-brand hover:bg-brand-soft/40">
                         <span class="text-xl">📷</span>
                         <span class="text-sm font-semibold text-ink" id="uploadLabelText">Unggah Foto Bukti (Opsional)</span>
-                        <input type="file" id="reportImage" accept="image/*" class="hidden">
+                        <input type="file" id="reportImage" name="image" accept="image/*" class="hidden">
                     </label>
+                    <small class="mt-1 block text-xs text-[#5b6b86]">Format gambar (JPG, PNG, WEBP), maksimal 2 MB</small>
                     <div id="imagePreviewContainer" class="relative mt-2 hidden">
                         <img id="imagePreview" class="h-44 w-full rounded-xl object-cover border border-solid border-[#e0e0e0] shadow-sm" src="" alt="Pratinjau Bukti">
                         <button type="button" id="removeImageBtn" class="absolute right-2 top-2 rounded-full bg-red-600/90 px-3 py-1 text-xs font-bold text-white shadow hover:bg-red-700 backdrop-blur-sm">Hapus Foto</button>
                     </div>
                 </div>
 
+                <p id="reportFormError" role="alert" class="hidden rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700"></p>
+
                 <div class="modal-actions">
                     <button type="button" class="btn-secondary modal-cancel">
                         Batal
                     </button>
 
-                    <button type="submit" class="btn-primary">
+                    <button type="submit" id="reportSubmitBtn" class="btn-primary">
                         Kirim laporan
                     </button>
                 </div>
@@ -112,7 +127,7 @@ $publicBase = $projectBase . '/public';
             <button type="button" id="loginClose" aria-label="Tutup" class="absolute right-4 top-4 grid h-9 w-9 place-items-center rounded-full bg-[#f5f5f5] text-2xl leading-none text-ink hover:bg-brand-soft">&times;</button>
 
             <h2 id="loginTitle" class="font-display text-2xl font-bold text-ink">Masuk ke CampusCare</h2>
-            <p class="mb-6 mt-1 text-sm text-[#5b6b86]">Pilih peran, lalu masukkan akun kamu.</p>
+            <p class="mb-6 mt-1 text-sm text-[#5b6b86]">Pilih peran, lalu masukkan akun kamu untuk login ke Laravel API.</p>
 
             <div class="mb-5 grid grid-cols-2 gap-1 rounded-xl bg-[#f0f4fb] p-1">
                 <button type="button" data-role="mahasiswa" class="role-tab rounded-lg py-2 text-sm font-semibold">Mahasiswa</button>
@@ -121,8 +136,8 @@ $publicBase = $projectBase . '/public';
 
             <form id="loginForm" class="grid gap-4" novalidate>
                 <label class="grid gap-1.5 text-sm font-semibold text-ink">
-                    <span id="idLabel">NIM</span>
-                    <input name="username" autocomplete="username" class="w-full rounded-xl border-[1.5px] border-solid border-[#e0e0e0] px-3.5 py-3 font-normal outline-none focus:border-brand focus:ring-4 focus:ring-brand/15">
+                    <span id="idLabel">Email Mahasiswa</span>
+                    <input name="email" type="text" autocomplete="username" placeholder="2024001@student.umm.ac.id" class="w-full rounded-xl border-[1.5px] border-solid border-[#e0e0e0] px-3.5 py-3 font-normal outline-none focus:border-brand focus:ring-4 focus:ring-brand/15">
                 </label>
 
                 <label class="grid gap-1.5 text-sm font-semibold text-ink">
@@ -139,13 +154,9 @@ $publicBase = $projectBase . '/public';
         </div>
     </div>
 
-    
-
     <script>
-        window.CAMPUSCARE_API_URL = <?= json_encode(
-            $publicBase . '/index.php?route=api/reports',
-            JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT
-        ) ?>;
+        window.CAMPUSCARE_API_BASE = 'http://localhost:8000/api';
+        window.CAMPUSCARE_STORAGE_BASE = 'http://localhost:8000/storage';
         window.CAMPUSCARE_LOGO_URL = <?= json_encode(
             $projectBase . '/img/campuscare-logo.png',
             JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT
