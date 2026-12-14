@@ -8,6 +8,7 @@ use App\Models\Report;
 use App\Models\ReportHistory;
 use App\Models\User;
 use Illuminate\Database\Seeder;
+use Illuminate\Support\Facades\Storage;
 
 class DatabaseSeeder extends Seeder
 {
@@ -78,6 +79,30 @@ class DatabaseSeeder extends Seeder
                     $status = 'Menunggu';
                 }
 
+                $rawImage = $item['image'] ?? null;
+                $imagePath = null;
+                if (is_string($rawImage) && $rawImage !== '') {
+                    if (str_starts_with($rawImage, 'data:image/')) {
+                        if (preg_match('/^data:image\/([a-zA-Z0-9+.-]+);base64,(.+)$/s', $rawImage, $matches)) {
+                            $binary = base64_decode($matches[2], true);
+                            if ($binary !== false) {
+                                $rawExt = strtolower($matches[1]);
+                                $ext = match ($rawExt) {
+                                    'jpeg' => 'jpg',
+                                    'svg+xml' => 'svg',
+                                    'png', 'gif', 'webp', 'bmp' => $rawExt,
+                                    default => 'png',
+                                };
+                                $seedPath = 'reports/seed_' . md5((string) ($item['id'] ?? $item['title'] ?? uniqid())) . '.' . $ext;
+                                Storage::disk('public')->put($seedPath, $binary);
+                                $imagePath = $seedPath;
+                            }
+                        }
+                    } elseif (strlen($rawImage) <= 255) {
+                        $imagePath = $rawImage;
+                    }
+                }
+
                 $report = Report::updateOrCreate(
                     [
                         'title' => (string) ($item['title'] ?? 'Laporan'),
@@ -88,7 +113,7 @@ class DatabaseSeeder extends Seeder
                         'category_id' => $category->id,
                         'location_id' => $location->id,
                         'description' => (string) ($item['description'] ?? ''),
-                        'image' => $item['image'] ?? null,
+                        'image' => $imagePath,
                         'status' => $status,
                     ]
                 );
